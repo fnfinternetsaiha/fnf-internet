@@ -1,8 +1,7 @@
-﻿"use client";
+"use client";
 
 import * as React from "react";
 import {
-  RefreshCw,
   CheckCircle2,
   Clock,
   Search,
@@ -14,128 +13,66 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatINR, formatDateTime } from "@/lib/utils/format";
-
-interface QueueItem {
-  id: string;
-  customer_id: string;
-  customer_name: string;
-  veng: string;
-  plan_name: string;
-  amount: number;
-  status: "pending_recharge" | "recharged" | "failed";
-  recharged_by?: string;
-  recharged_at?: string;
-  created_at: string;
-}
-
-const INITIAL_QUEUE: QueueItem[] = [
-  {
-    id: "RQ-301",
-    customer_id: "003FNF001",
-    customer_name: "Lalmuanpuia",
-    veng: "College Veng",
-    plan_name: "50 Mbps (FNF Standard)",
-    amount: 699,
-    status: "pending_recharge",
-    created_at: new Date(Date.now() - 1000 * 60 * 18).toISOString(),
-  },
-  {
-    id: "RQ-302",
-    customer_id: "003FNF002",
-    customer_name: "K. Beiratha",
-    veng: "New Saiha West",
-    plan_name: "100 Mbps (FNF Turbo)",
-    amount: 999,
-    status: "pending_recharge",
-    created_at: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
-  },
-  {
-    id: "RQ-303",
-    customer_id: "003FNF004",
-    customer_name: "David Hlychho",
-    veng: "Siahatla I",
-    plan_name: "100 Mbps (FNF Turbo)",
-    amount: 999,
-    status: "recharged",
-    recharged_by: "NOC Operator",
-    recharged_at: new Date(Date.now() - 1000 * 60 * 110).toISOString(),
-    created_at: new Date(Date.now() - 1000 * 60 * 130).toISOString(),
-  },
-  {
-    id: "RQ-304",
-    customer_id: "003FNF003",
-    customer_name: "C. Zakhei",
-    veng: "Meisatla",
-    plan_name: "30 Mbps (FNF Starter)",
-    amount: 499,
-    status: "recharged",
-    recharged_by: "NOC Operator",
-    recharged_at: new Date(Date.now() - 1000 * 60 * 180).toISOString(),
-    created_at: new Date(Date.now() - 1000 * 60 * 200).toISOString(),
-  },
-];
+import { RechargeQueueItem } from "@/types";
+import {
+  fetchRechargeQueue,
+  markQueueItemRecharged,
+  bulkMarkQueueRecharged,
+} from "@/lib/services/data-store";
+import { getLoggedInStaff } from "@/lib/services/staff-auth";
 
 export default function RechargeQueuePage() {
-  const [queue, setQueue] = React.useState<QueueItem[]>(INITIAL_QUEUE);
+  const [queue, setQueue] = React.useState<RechargeQueueItem[]>([]);
   const [filter, setFilter] = React.useState("all");
   const [search, setSearch] = React.useState("");
 
-  const handleMarkRecharged = (id: string) => {
-    setQueue((prev) =>
-      prev.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              status: "recharged",
-              recharged_by: "NOC Operator (Saiha)",
-              recharged_at: new Date().toISOString(),
-            }
-          : item
-      )
-    );
+  const loadData = React.useCallback(async () => {
+    const data = await fetchRechargeQueue();
+    setQueue(data);
+  }, []);
+
+  React.useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handleMarkRecharged = async (id: string) => {
+    const staffName = getLoggedInStaff()?.name || "NOC Operator";
+    const updated = await markQueueItemRecharged(id, staffName);
+    setQueue(updated);
   };
 
-  const handleBulkRechargeAll = () => {
+  const handleBulkRechargeAll = async () => {
     if (!confirm("Are you sure you want to mark all pending items as Recharged?")) return;
-    setQueue((prev) =>
-      prev.map((item) =>
-        item.status === "pending_recharge"
-          ? {
-              ...item,
-              status: "recharged",
-              recharged_by: "NOC Batch",
-              recharged_at: new Date().toISOString(),
-            }
-          : item
-      )
-    );
+    const staffName = getLoggedInStaff()?.name || "NOC Batch";
+    const updated = await bulkMarkQueueRecharged(staffName);
+    setQueue(updated);
   };
 
   const pendingCount = queue.filter((i) => i.status === "pending_recharge").length;
-  const completedToday = queue.filter((i) => i.status === "recharged").length;
+  const completedCount = queue.filter((i) => i.status === "recharged").length;
 
   const filtered = queue.filter((i) => {
+    const q = search.toLowerCase();
     const matchSearch =
-      i.customer_name.toLowerCase().includes(search.toLowerCase()) ||
-      i.customer_id.toLowerCase().includes(search.toLowerCase()) ||
-      i.veng.toLowerCase().includes(search.toLowerCase()) ||
-      i.id.toLowerCase().includes(search.toLowerCase());
+      (i.customer_name || "").toLowerCase().includes(q) ||
+      i.customer_id.toLowerCase().includes(q) ||
+      (i.veng || "").toLowerCase().includes(q) ||
+      i.id.toLowerCase().includes(q);
 
     const matchFilter = filter === "all" || i.status === filter;
     return matchSearch && matchFilter;
   });
 
   return (
-    <DashboardShell>
+    <DashboardShell requiredPermission="can_manage_recharge">
       <div className="space-y-6">
-        {/* Header */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white">
               NOC Recharge Queue
             </h1>
             <p className="text-sm text-gray-500">
-              Process upstream ISP fiber top-ups and customer speed profile renewals.
+              Process upstream ISP fiber top-ups. Approved payments appear here automatically.
             </p>
           </div>
           {pendingCount > 0 && (
@@ -145,7 +82,6 @@ export default function RechargeQueuePage() {
           )}
         </div>
 
-        {/* Status KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -163,12 +99,12 @@ export default function RechargeQueuePage() {
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-xs font-semibold text-gray-500 uppercase">
-                Recharged Today
+                Recharged
               </CardTitle>
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold text-emerald-600">{completedToday}</div>
+              <div className="text-2xl font-bold text-emerald-600">{completedCount}</div>
               <p className="text-xs text-emerald-600 font-medium mt-1">Successfully activated</p>
             </CardContent>
           </Card>
@@ -187,14 +123,13 @@ export default function RechargeQueuePage() {
           </Card>
         </div>
 
-        {/* Filter bar */}
         <Card>
           <CardContent className="p-4 flex flex-col sm:flex-row gap-3 items-center justify-between">
             <div className="relative w-full sm:w-80">
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
               <input
                 type="text"
-                placeholder="Search customer, ID, or Vêng..."
+                placeholder="Search customer, ID, or Veng..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-full pl-9 pr-4 py-2 text-sm rounded-lg border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -216,13 +151,12 @@ export default function RechargeQueuePage() {
           </CardContent>
         </Card>
 
-        {/* Queue Table */}
         <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-sm">
           <table className="w-full text-left text-sm">
             <thead className="bg-gray-50 dark:bg-zinc-900/60 text-xs uppercase font-semibold text-gray-500 border-b border-gray-200 dark:border-zinc-800">
               <tr>
                 <th className="px-5 py-3.5">Customer &amp; ID</th>
-                <th className="px-5 py-3.5">Vêng (Saiha)</th>
+                <th className="px-5 py-3.5">Veng (Saiha)</th>
                 <th className="px-5 py-3.5">Plan &amp; Amount</th>
                 <th className="px-5 py-3.5">Added Time</th>
                 <th className="px-5 py-3.5">Status</th>
@@ -234,22 +168,22 @@ export default function RechargeQueuePage() {
                 <tr key={item.id} className="hover:bg-gray-50/50 dark:hover:bg-zinc-900/40 transition">
                   <td className="px-5 py-4">
                     <span className="font-semibold text-gray-900 dark:text-white block">
-                      {item.customer_name}
+                      {item.customer_name || item.customer_id}
                     </span>
-                    <span className="font-mono text-xs text-blue-600 block">
+                    <span className="font-mono text-xs text-blue-500 block">
                       {item.customer_id} &bull; <span className="text-gray-400">{item.id}</span>
                     </span>
                   </td>
 
                   <td className="px-5 py-4 font-medium text-gray-700 dark:text-zinc-300">
-                    {item.veng}
+                    {item.veng || "-"}
                   </td>
 
                   <td className="px-5 py-4">
                     <span className="font-semibold text-gray-900 dark:text-white block">
-                      {item.plan_name}
+                      {item.plan_name || item.plan_id}
                     </span>
-                    <span className="text-xs text-emerald-600 font-medium">
+                    <span className="text-xs text-emerald-500 font-medium">
                       {formatINR(item.amount)}
                     </span>
                   </td>
@@ -279,7 +213,7 @@ export default function RechargeQueuePage() {
                         <Zap className="h-3.5 w-3.5 mr-1" /> Mark Recharged
                       </Button>
                     ) : (
-                      <span className="text-xs text-emerald-600 font-medium flex items-center justify-end gap-1">
+                      <span className="text-xs text-emerald-500 font-medium flex items-center justify-end gap-1">
                         <CheckCircle2 className="h-3.5 w-3.5" /> Recharged by {item.recharged_by}
                       </span>
                     )}

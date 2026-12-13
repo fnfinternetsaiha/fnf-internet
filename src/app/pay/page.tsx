@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import * as React from "react";
 import Link from "next/link";
@@ -8,84 +8,101 @@ import {
   Phone,
   LogOut,
   Smartphone,
-  CheckCircle2,
   AlertCircle,
   MapPin,
   Clock,
   Zap,
   Check,
-  ShieldAlert,
   Headphones,
   Eye,
   EyeOff,
   Receipt,
+  UploadCloud,
+  KeyRound,
+  CheckCircle2,
+  Loader2,
 } from "lucide-react";
 import { formatINR, formatDate, daysUntilExpiry } from "@/lib/utils/format";
 import { INTERNET_PLANS } from "@/lib/constants/plans";
 import {
-  authenticateCustomer,
-  getStoredCustomers,
+  loginCustomer,
+  fetchCustomerById,
+  fetchPayments,
   submitCustomerPayment,
-  getStoredPayments,
-  CustomerUser,
-} from "@/lib/services/customer-store";
-import { PaymentRecord } from "@/types";
+  updateCustomerPassword,
+} from "@/lib/services/data-store";
+import { uploadCustomerReceipt } from "@/lib/services/cloudinary";
+import { Customer, PaymentRecord } from "@/types";
 
-const SESSION_KEY = "fnf_logged_in_customer";
+const SESSION_KEY = "fnf_logged_in_customer_v6";
 
 export default function CustomerBillingHub() {
-  const [customer, setCustomer] = React.useState<CustomerUser | null>(null);
+  const [customer, setCustomer] = React.useState<Customer | null>(null);
 
-  // Login form
-  const [phone, setPhone] = React.useState("9862551234");
-  const [password, setPassword] = React.useState("password123");
+  const [phone, setPhone] = React.useState("");
+  const [password, setPassword] = React.useState("");
   const [showPass, setShowPass] = React.useState(false);
   const [loginError, setLoginError] = React.useState("");
+  const [isLoggingIn, setIsLoggingIn] = React.useState(false);
 
-  // Payment Selection
   const [selectedPlanId, setSelectedPlanId] = React.useState("fnf-50");
+  const [utrInput, setUtrInput] = React.useState("");
+  const [screenshotUrl, setScreenshotUrl] = React.useState<string>("");
+  const [isUploadingImage, setIsUploadingImage] = React.useState(false);
+  const [submitError, setSubmitError] = React.useState("");
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [submittedPayment, setSubmittedPayment] = React.useState<PaymentRecord | null>(null);
 
-  // Restore session & sync customer data
-  React.useEffect(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem(SESSION_KEY);
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          // Sync with latest customer store in case Admin approved
-          const latest = getStoredCustomers().find((c) => c.id === parsed.id) || parsed;
-          setCustomer(latest);
-          setSelectedPlanId(latest.plan_id || "fnf-50");
+  const [showPassChange, setShowPassChange] = React.useState(false);
+  const [newCustomerPass, setNewCustomerPass] = React.useState("");
+  const [passChangedMsg, setPassChangedMsg] = React.useState("");
 
-          // Check if user has an existing pending payment
-          const pending = getStoredPayments().find(
-            (p) => p.customer_id === latest.id && p.status === "pending"
-          );
-          if (pending) setSubmittedPayment(pending);
-        } catch {
-          localStorage.removeItem(SESSION_KEY);
-        }
+  React.useEffect(() => {
+    const syncSession = async () => {
+      if (typeof window === "undefined") return;
+      const saved = localStorage.getItem(SESSION_KEY);
+      if (!saved) return;
+      try {
+        const parsed = JSON.parse(saved) as Customer;
+        const latest = (await fetchCustomerById(parsed.id)) || parsed;
+        setCustomer(latest);
+        setSelectedPlanId(latest.plan_id || "fnf-50");
+        localStorage.setItem(SESSION_KEY, JSON.stringify(latest));
+
+        const allPayments = await fetchPayments();
+        const pending = allPayments.find(
+          (p) => p.customer_id === latest.id && p.status === "pending"
+        );
+        if (pending) setSubmittedPayment(pending);
+      } catch {
+        localStorage.removeItem(SESSION_KEY);
       }
-    }
+    };
+    syncSession();
   }, []);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError("");
+    setIsLoggingIn(true);
 
-    const user = authenticateCustomer(phone, password);
-    if (user) {
-      setCustomer(user);
-      setSelectedPlanId(user.plan_id);
-      localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+    try {
+      const res = await loginCustomer(phone, password);
+      if (res.success && res.customer) {
+        setCustomer(res.customer);
+        setSelectedPlanId(res.customer.plan_id || "fnf-50");
+        localStorage.setItem(SESSION_KEY, JSON.stringify(res.customer));
 
-      // Check pending payments
-      const pending = getStoredPayments().find((p) => p.customer_id === user.id && p.status === "pending");
-      if (pending) setSubmittedPayment(pending);
-    } else {
-      setLoginError("Mobile number emaw password a dik lo. Admin be rawh.");
+        const allPayments = await fetchPayments();
+        const pending = allPayments.find(
+          (p) => p.customer_id === res.customer!.id && p.status === "pending"
+        );
+        if (pending) setSubmittedPayment(pending);
+      } else {
+        setLoginError(res.error || "Mobile number emaw password a dik lo.");
+      }
+    } finally {
+      setIsLoggingIn(false);
     }
   };
 
@@ -93,80 +110,112 @@ export default function CustomerBillingHub() {
     localStorage.removeItem(SESSION_KEY);
     setCustomer(null);
     setSubmittedPayment(null);
+    setUtrInput("");
+    setScreenshotUrl("");
   };
 
   const selectedPlan = INTERNET_PLANS.find((p) => p.id === selectedPlanId) || INTERNET_PLANS[0];
 
-  // Pay & Submit for STRICT Admin Verification
-  const handlePayAndSubmit = () => {
+  const handleOpenUpiApp = () => {
     if (!customer) return;
-
-    const randomTrx = `FNF${Math.floor(10000000 + Math.random() * 90000000)}`;
-    const upiUri = `upi://pay?pa=fnfsaiha@okaxis&pn=FNF%20SAIHA%20INTERNET&am=${selectedPlan.price}&cu=INR&tr=${randomTrx}&tn=Recharge%20${customer.id}`;
-
-    // Open GPay app
+    const upiUri = `upi://pay?pa=fnfsaiha@okaxis&pn=FNF%20SAIHA%20INTERNET&am=${selectedPlan.price}&cu=INR&tn=Recharge%20${customer.id}`;
     window.location.href = upiUri;
+  };
+
+  const handleScreenshotPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !customer) return;
+    setSubmitError("");
+    setIsUploadingImage(true);
+    try {
+      // Compresses client-side and uploads to fnf_saiha_payments/{customer.id} with 90d retention tag
+      const uploadedCdnUrl = await uploadCustomerReceipt(file, customer.id);
+      setScreenshotUrl(uploadedCdnUrl);
+    } catch {
+      setSubmitError("Cloudinary-ah screenshot upload a hlawhchham. Cloudinary preset 'fnf_uploads' kha Unsigned a nih leh nih loh check rawh.");
+    } finally {
+      setIsUploadingImage(false);
+    }
+  };
+
+  const handleSubmitProof = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customer || isSubmitting) return;
+    setSubmitError("");
+
+    const cleanUtr = utrInput.trim();
+    if (cleanUtr.length < 6) {
+      setSubmitError("Khawngaihin UPI / Bank UTR Reference dik tak (minimum 6 characters) chhu lut rawh.");
+      return;
+    }
 
     setIsSubmitting(true);
-    setTimeout(() => {
-      // Submits as PENDING to Admin Queue
-      const payment = submitCustomerPayment(
+    try {
+      const payment = await submitCustomerPayment(
         customer,
         selectedPlan.id,
         selectedPlan.price,
-        randomTrx
+        cleanUtr,
+        screenshotUrl || undefined
       );
       setSubmittedPayment(payment);
+      setUtrInput("");
+      setScreenshotUrl("");
+    } finally {
       setIsSubmitting(false);
-    }, 1500);
+    }
+  };
+
+  const handleCustomerPassChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customer || newCustomerPass.trim().length < 4) return;
+    await updateCustomerPassword(customer.id, newCustomerPass.trim());
+    setNewCustomerPass("");
+    setPassChangedMsg("Password thlak fel a ni e!");
+    setTimeout(() => {
+      setPassChangedMsg("");
+      setShowPassChange(false);
+    }, 2000);
   };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between selection:bg-blue-600 selection:text-white antialiased">
-      {/* Header */}
       <header className="border-b border-slate-800/80 bg-slate-900/80 backdrop-blur-md sticky top-0 z-30 px-4 sm:px-8 py-3.5 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center text-white shadow-lg shadow-blue-500/30">
-            <Wifi className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="font-black text-base sm:text-lg tracking-tight text-white flex items-center gap-2">
-              FNF SAIHA <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-md bg-blue-500/20 text-blue-400 border border-blue-500/30">Self-Care Hub</span>
-            </h1>
-          </div>
+          <Link href="/" className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center text-white shadow-lg shadow-blue-500/30">
+              <Wifi className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="font-black text-base sm:text-lg tracking-tight text-white flex items-center gap-2">
+                FNF SAIHA <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-md bg-blue-500/20 text-blue-400 border border-blue-500/30">Self-Care Hub</span>
+              </h1>
+            </div>
+          </Link>
         </div>
 
         <div>
-          {customer ? (
+          {customer && (
             <button
               onClick={handleLogout}
-              className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-red-950/60 border border-red-800/80 text-red-300 hover:bg-red-900/40 transition cursor-pointer"
+              className="flex items-center gap-1.5 text-xs font-semibold px-3.5 py-1.5 rounded-lg bg-red-950/60 border border-red-800/80 text-red-300 hover:bg-red-900/40 transition cursor-pointer"
             >
               <LogOut className="h-3.5 w-3.5" /> Sign Out
             </button>
-          ) : (
-            <Link
-              href="/"
-              className="text-xs font-semibold text-slate-400 hover:text-white border border-slate-800 px-3.5 py-1.5 rounded-lg transition"
-            >
-              Staff Portal &rarr;
-            </Link>
           )}
         </div>
       </header>
 
-      {/* Main Container */}
       <main className="flex-1 max-w-2xl w-full mx-auto p-4 sm:py-8 space-y-6">
         {!customer ? (
-          /* LOGIN SCREEN */
-          <div className="bg-slate-900/90 border border-slate-800/90 rounded-3xl p-6 sm:p-10 shadow-2xl backdrop-blur space-y-6 animate-in fade-in zoom-in-95 duration-200">
+          <div className="bg-slate-900/90 border border-slate-800/90 rounded-3xl p-6 sm:p-10 shadow-2xl backdrop-blur space-y-6">
             <div className="text-center space-y-2">
               <div className="h-14 w-14 rounded-2xl bg-blue-600/10 text-blue-400 border border-blue-500/30 flex items-center justify-center mx-auto mb-2">
                 <Lock className="h-7 w-7" />
               </div>
               <h2 className="text-2xl font-black text-white">Sign In to Your Account</h2>
               <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                Customer login with registered mobile number &amp; password.
+                Customer login with registered 10-digit mobile number.
               </p>
             </div>
 
@@ -178,10 +227,11 @@ export default function CustomerBillingHub() {
                 <div className="relative">
                   <Phone className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-500" />
                   <input
-                    type="text"
+                    
+                    type="tel" placeholder="Enter 10-digit registered mobile number" maxLength={10}
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-4 py-3 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-blue-500"
                     required
                   />
                 </div>
@@ -195,9 +245,10 @@ export default function CustomerBillingHub() {
                   <Lock className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-500" />
                   <input
                     type={showPass ? "text" : "password"}
+                    placeholder="Enter your password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-10 py-3 text-sm text-white focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-10 py-3 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-blue-500"
                     required
                   />
                   <button
@@ -219,9 +270,10 @@ export default function CustomerBillingHub() {
 
               <button
                 type="submit"
-                className="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 font-bold text-sm text-white transition shadow-lg shadow-blue-600/30 cursor-pointer"
+                disabled={isLoggingIn}
+                className="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 font-bold text-sm text-white transition shadow-lg shadow-blue-600/30 cursor-pointer disabled:opacity-60"
               >
-                Sign In to Self-Care Hub
+                {isLoggingIn ? "Signing In..." : "Sign In to Self-Care Hub"}
               </button>
             </form>
 
@@ -233,11 +285,9 @@ export default function CustomerBillingHub() {
             </div>
           </div>
         ) : (
-          /* AUTHENTICATED DASHBOARD */
-          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
-            {/* Account Status Card */}
-            <div className="bg-gradient-to-br from-slate-900 via-slate-900/90 to-blue-950/40 border border-slate-800/90 rounded-3xl p-5 sm:p-6 shadow-xl">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
+          <div className="space-y-6">
+            <div className="bg-gradient-to-br from-slate-900 via-slate-900/90 to-blue-950/40 border border-slate-800/90 rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2 mb-1">
                     <span className="font-mono text-xs font-bold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20">
@@ -245,7 +295,7 @@ export default function CustomerBillingHub() {
                     </span>
                     <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-1">
                       <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                      Optical Fiber Online
+                      {customer.status === "active" ? "Optical Fiber Online" : "Subscription Expired"}
                     </span>
                   </div>
                   <h2 className="text-2xl font-black text-white">{customer.name}</h2>
@@ -266,11 +316,45 @@ export default function CustomerBillingHub() {
                   </span>
                 </div>
               </div>
+
+              <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setShowPassChange(!showPassChange)}
+                  className="text-xs text-slate-400 hover:text-blue-400 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <KeyRound className="h-3.5 w-3.5" /> Change My Password
+                </button>
+              </div>
+
+              {showPassChange && (
+                <form onSubmit={handleCustomerPassChange} className="flex flex-col sm:flex-row gap-2 pt-1">
+                  <input
+                    type="password"
+                    placeholder="New password (min 4 chars)"
+                    value={newCustomerPass}
+                    onChange={(e) => setNewCustomerPass(e.target.value)}
+                    minLength={4}
+                    required
+                    className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white cursor-pointer"
+                  >
+                    Save Password
+                  </button>
+                </form>
+              )}
+              {passChangedMsg && (
+                <p className="text-xs text-emerald-400 flex items-center gap-1">
+                  <CheckCircle2 className="h-3.5 w-3.5" /> {passChangedMsg}
+                </p>
+              )}
             </div>
 
-            {/* PENDING APPROVAL NOTIFICATION BANNER (When customer has submitted payment) */}
             {submittedPayment && submittedPayment.status === "pending" && (
-              <div className="bg-amber-950/40 border border-amber-800/80 rounded-3xl p-5 shadow-xl space-y-2 animate-in zoom-in-95">
+              <div className="bg-amber-950/40 border border-amber-800/80 rounded-3xl p-5 shadow-xl space-y-2">
                 <div className="flex items-center gap-3">
                   <div className="h-10 w-10 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 flex items-center justify-center font-bold">
                     <Clock className="h-5 w-5 animate-spin" />
@@ -284,20 +368,24 @@ export default function CustomerBillingHub() {
                 </div>
                 <div className="p-3 bg-slate-950/80 rounded-xl border border-amber-900/50 text-xs text-slate-300 space-y-1">
                   <p><strong>UTR Ref:</strong> <span className="font-mono text-amber-400">{submittedPayment.transaction_ref}</span> &bull; <strong>Amount:</strong> {formatINR(submittedPayment.amount)}</p>
+                  {submittedPayment.screenshot_url && (
+                    <p className="text-[11px] text-blue-400 truncate">
+                      <strong>Cloudinary CDN:</strong> {submittedPayment.screenshot_url}
+                    </p>
+                  )}
                   <p className="text-slate-400">Desk Manager-in Bank account a check hnuah validity hi a extend nghal ang.</p>
                 </div>
               </div>
             )}
 
-            {/* SELECT PLAN & PAY NOW */}
-            <div className="bg-slate-900/90 border border-slate-800/90 rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
+            <div className="bg-slate-900/90 border border-slate-800/90 rounded-3xl p-5 sm:p-6 shadow-xl space-y-5">
               <div>
                 <h3 className="text-base font-bold text-white flex items-center gap-2">
                   <Zap className="h-4 w-4 text-amber-400" />
-                  Select Broadband Plan to Renew / Upgrade
+                  Step 1: Select Plan &amp; Pay via UPI
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Plan thlang la, Google Pay atanga i pek hnuah Admin-in a lo verify ang.
+                  UPI ID: <span className="font-mono text-blue-400 font-bold">fnfsaiha@okaxis</span>
                 </p>
               </div>
 
@@ -344,31 +432,96 @@ export default function CustomerBillingHub() {
                 })}
               </div>
 
-              <div className="pt-2">
+              <button
+                type="button"
+                onClick={handleOpenUpiApp}
+                className="w-full py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-bold text-sm text-white flex items-center justify-center gap-2 transition cursor-pointer"
+              >
+                <Smartphone className="h-4 w-4 text-blue-400" />
+                Open Google Pay / UPI App ({formatINR(selectedPlan.price)})
+              </button>
+
+              <form onSubmit={handleSubmitProof} className="pt-4 border-t border-slate-800 space-y-3.5">
+                <h4 className="text-sm font-bold text-white">
+                  Step 2: Enter UPI Ref / UTR Number &amp; Screenshot
+                </h4>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    12-Digit UPI Transaction / UTR Number *
+                  </label>
+                  <input
+                    
+                    placeholder="e.g. 634819204512"
+                    value={utrInput}
+                    onChange={(e) => setUtrInput(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-blue-500"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Payment Receipt Screenshot (Saved to Cloudinary Folder: {customer.id})
+                  </label>
+                  <label className="flex items-center justify-center gap-2 w-full py-3 px-4 rounded-xl border border-dashed border-slate-700 bg-slate-950/70 hover:border-blue-500 text-xs text-slate-400 cursor-pointer transition">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={isUploadingImage}
+                      onChange={handleScreenshotPick}
+                      className="hidden"
+                    />
+                    {isUploadingImage ? (
+                      <>
+                        <Loader2 className="h-4 w-4 text-blue-400 animate-spin" />
+                        <span>Compressing &amp; uploading to Cloudinary ({customer.id})...</span>
+                      </>
+                    ) : screenshotUrl ? (
+                      <>
+                        <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                        <span className="text-emerald-400 font-semibold">Compressed &amp; uploaded to Cloudinary!</span>
+                      </>
+                    ) : (
+                      <>
+                        <UploadCloud className="h-4 w-4 text-blue-400" />
+                        <span>Tap to upload receipt (Auto-compressed to ~150KB)</span>
+                      </>
+                    )}
+                  </label>
+                </div>
+
+                {screenshotUrl && (
+                  <div className="p-2 rounded-xl border border-zinc-800 bg-black max-w-xs mx-auto">
+                    <img
+                      src={screenshotUrl}
+                      alt="Uploaded Screenshot"
+                      className="max-h-48 w-full object-contain rounded-lg"
+                    />
+                  </div>
+                )}
+
+                {submitError && (
+                  <p className="text-xs text-red-400">{submitError}</p>
+                )}
+
                 <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={handlePayAndSubmit}
-                  className="w-full py-4 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 font-bold text-sm sm:text-base text-white shadow-xl shadow-blue-600/30 flex items-center justify-center gap-3 transition active:scale-[0.98] cursor-pointer"
+                  type="submit"
+                  disabled={isSubmitting || isUploadingImage}
+                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 font-bold text-sm text-white shadow-xl shadow-blue-600/30 transition cursor-pointer disabled:opacity-60"
                 >
-                  <Smartphone className="h-5 w-5" />
-                  {isSubmitting ? (
-                    <span>Submitting to Admin Queue...</span>
-                  ) : (
-                    <span>Pay {formatINR(selectedPlan.price)} via Google Pay &amp; Submit for Verification</span>
-                  )}
+                  {isSubmitting ? "Submitting to NOC..." : `Submit Payment Proof (${formatINR(selectedPlan.price)})`}
                 </button>
-              </div>
+              </form>
             </div>
 
-            {/* 2026 STATEMENT */}
             <div className="bg-slate-900/90 border border-slate-800/90 rounded-3xl p-5 sm:p-6 shadow-xl space-y-3">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Receipt className="h-4 w-4 text-blue-400" />
                 2026 Monthly Billing Statement (Jan - Dec)
               </h3>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {customer.monthlyRecords?.map((r) => (
+                {customer.monthly_records?.map((r) => (
                   <div
                     key={r.month}
                     className={`p-2.5 rounded-xl border text-center ${
@@ -391,7 +544,6 @@ export default function CustomerBillingHub() {
         )}
       </main>
 
-      {/* Footer */}
       <footer className="border-t border-slate-800/80 py-4 text-center text-xs text-slate-500">
         FNF Saiha Optical Fiber Broadband &bull; Saiha, Mizoram
       </footer>

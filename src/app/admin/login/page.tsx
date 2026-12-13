@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import * as React from "react";
 import Link from "next/link";
@@ -10,9 +10,8 @@ import {
   EyeOff,
   AlertCircle,
   ArrowRight,
-  ShieldCheck,
 } from "lucide-react";
-import { authenticateAdmin } from "@/lib/services/staff-auth";
+import { loginAdmin } from "@/lib/services/staff-auth";
 
 export default function AdminLoginPage() {
   const [username, setUsername] = React.useState("");
@@ -21,25 +20,27 @@ export default function AdminLoginPage() {
   const [error, setError] = React.useState("");
   const [isLoading, setIsLoading] = React.useState(false);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setIsLoading(true);
 
-    setTimeout(() => {
-      const res = authenticateAdmin(username, password);
+    try {
+      const res = await loginAdmin(username, password);
       if (res.success) {
         window.location.href = "/admin";
       } else {
         setError(res.error || "Login failed.");
         setIsLoading(false);
       }
-    }, 500);
+    } catch {
+      setError("Network error. Try again.");
+      setIsLoading(false);
+    }
   };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between selection:bg-red-600 selection:text-white">
-      {/* Top Header */}
       <header className="border-b border-red-950/60 bg-slate-900/60 backdrop-blur px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="h-9 w-9 rounded-xl bg-red-600 flex items-center justify-center text-white shadow-lg shadow-red-500/20">
@@ -60,7 +61,6 @@ export default function AdminLoginPage() {
         </Link>
       </header>
 
-      {/* Admin Login Card */}
       <main className="flex-1 max-w-md w-full mx-auto p-4 sm:py-16 flex flex-col justify-center">
         <div className="bg-gradient-to-b from-slate-900 via-slate-900/90 to-red-950/20 border border-red-900/40 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur space-y-6">
           <div className="text-center space-y-1.5">

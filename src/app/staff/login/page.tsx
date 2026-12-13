@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import * as React from "react";
 import Link from "next/link";
@@ -11,9 +11,8 @@ import {
   EyeOff,
   AlertCircle,
   ArrowRight,
-  Shield,
 } from "lucide-react";
-import { authenticateStaff } from "@/lib/services/staff-auth";
+import { loginStaff } from "@/lib/services/staff-auth";
 
 export default function StaffLoginPage() {
   const [username, setUsername] = React.useState("");
@@ -22,25 +21,27 @@ export default function StaffLoginPage() {
   const [error, setError] = React.useState("");
   const [isLoading, setIsLoading] = React.useState(false);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setIsLoading(true);
 
-    setTimeout(() => {
-      const res = authenticateStaff(username, password);
+    try {
+      const res = await loginStaff(username, password);
       if (res.success) {
         window.location.href = "/admin";
       } else {
         setError(res.error || "Staff login failed.");
         setIsLoading(false);
       }
-    }, 500);
+    } catch {
+      setError("Network error. Try again.");
+      setIsLoading(false);
+    }
   };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between selection:bg-blue-600 selection:text-white">
-      {/* Top Header */}
       <header className="border-b border-slate-800/80 bg-slate-900/60 backdrop-blur px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="h-9 w-9 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-lg shadow-blue-500/20">
@@ -61,7 +62,6 @@ export default function StaffLoginPage() {
         </Link>
       </header>
 
-      {/* Staff Login Card */}
       <main className="flex-1 max-w-md w-full mx-auto p-4 sm:py-16 flex flex-col justify-center">
         <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur space-y-6">
           <div className="text-center space-y-1.5">

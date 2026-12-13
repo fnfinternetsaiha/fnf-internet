@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import * as React from "react";
 import Link from "next/link";
@@ -7,56 +7,50 @@ import {
   Gauge,
   Calendar,
   CheckCircle2,
-  Phone,
-  MapPin,
   Zap,
   ArrowRight,
-  ShieldCheck,
   Smartphone,
   ExternalLink,
 } from "lucide-react";
-import { SAIHA_VENGS } from "@/lib/constants/vêng";
+import { SAIHA_VENGS } from "@/lib/constants/veng";
 import { INTERNET_PLANS } from "@/lib/constants/plans";
 import { formatINR } from "@/lib/utils/format";
+import { createBooking } from "@/lib/services/data-store";
 
 export default function PublicLandingPage() {
-  // Booking Form State
   const [bookingName, setBookingName] = React.useState("");
   const [bookingPhone, setBookingPhone] = React.useState("");
-  const [bookingVeng, setBookingVeng] = React.useState(SAIHA_VENGS[0]);
+  const [bookingVeng, setBookingVeng] = React.useState<string>(SAIHA_VENGS[0]);
   const [bookingAddress, setBookingAddress] = React.useState("");
   const [bookingPlan, setBookingPlan] = React.useState(INTERNET_PLANS[1].id);
+  const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [isBooked, setIsBooked] = React.useState(false);
 
-  const handleBookingSubmit = (e: React.FormEvent) => {
+  const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!bookingName || !bookingPhone) return;
+    if (!bookingName.trim() || !bookingPhone.trim() || isSubmitting) return;
 
-    const bookings = JSON.parse(localStorage.getItem("fnf_saiha_bookings") || "[]");
-    const newBooking = {
-      id: `BOOK-${Date.now().toString().slice(-4)}`,
-      name: bookingName,
-      phone: bookingPhone,
-      veng: bookingVeng,
-      landmark: bookingAddress,
-      plan: bookingPlan,
-      status: "new_booking",
-      created_at: new Date().toISOString(),
-    };
-    localStorage.setItem("fnf_saiha_bookings", JSON.stringify([newBooking, ...bookings]));
-
-    setIsBooked(true);
-    setTimeout(() => {
+    setIsSubmitting(true);
+    try {
+      await createBooking({
+        name: bookingName,
+        phone: bookingPhone,
+        veng: bookingVeng,
+        landmark: bookingAddress,
+        plan_id: bookingPlan,
+      });
+      setIsBooked(true);
       setBookingName("");
       setBookingPhone("");
       setBookingAddress("");
-      setIsBooked(false);
-    }, 4000);
+      setTimeout(() => setIsBooked(false), 5000);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between selection:bg-blue-600 selection:text-white">
-      {/* Top Navbar - Clean Public Header (NO Admin/NOC button) */}
       <header className="border-b border-slate-800/80 bg-slate-900/80 backdrop-blur-md sticky top-0 z-30 px-4 sm:px-8 py-3.5 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-blue-500/30">
@@ -79,9 +73,7 @@ export default function PublicLandingPage() {
         </div>
       </header>
 
-      {/* Main Content */}
       <main className="flex-1 max-w-5xl w-full mx-auto p-4 sm:py-10 space-y-12">
-        {/* HERO SECTION */}
         <section className="text-center space-y-4 pt-4">
           <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">
             <Zap className="h-3.5 w-3.5 text-amber-400" /> Saiha Town High-Speed Optical Fiber
@@ -104,12 +96,11 @@ export default function PublicLandingPage() {
               href="#speedtest"
               className="px-6 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-slate-300 font-bold text-xs sm:text-sm border border-slate-800 transition flex items-center gap-2"
             >
-              <Gauge className="h-4 w-4 text-emerald-400" /> Ookla Speed Test
+              <Gauge className="h-4 w-4 text-emerald-400" /> Live Speed Test
             </a>
           </div>
         </section>
 
-        {/* OOKLA SPEED TEST SECTION */}
         <section id="speedtest" className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur max-w-3xl mx-auto space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-800">
             <div>
@@ -121,7 +112,7 @@ export default function PublicLandingPage() {
             </div>
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                Powered by Ookla Engine
+                OpenSpeedTest Widget
               </span>
               <a
                 href="https://www.speedtest.net"
@@ -137,7 +128,7 @@ export default function PublicLandingPage() {
           <div className="relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 flex justify-center items-center min-h-[500px]">
             <iframe
               src="https://openspeedtest.com/Get-widget.php"
-              title="FNF Saiha Ookla Speedtest"
+              title="FNF Saiha Live Speedtest"
               className="w-full h-[520px] border-0 rounded-2xl"
               allow="fullscreen"
             />
@@ -148,7 +139,6 @@ export default function PublicLandingPage() {
           </p>
         </section>
 
-        {/* BROADBAND PLANS */}
         <section className="space-y-4">
           <div className="text-center">
             <h3 className="text-xl font-black text-white">Broadband Plans &amp; Rates</h3>
@@ -179,7 +169,6 @@ export default function PublicLandingPage() {
           </div>
         </section>
 
-        {/* NEW CONNECTION BOOKING FORM */}
         <section id="booking" className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur max-w-xl mx-auto space-y-5">
           <div>
             <h3 className="text-lg font-bold text-white flex items-center gap-2">
@@ -216,7 +205,7 @@ export default function PublicLandingPage() {
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Mobile Phone Number *</label>
                 <input
-                  type="text"
+                  type="tel"
                   placeholder="10-digit mobile number"
                   value={bookingPhone}
                   onChange={(e) => setBookingPhone(e.target.value)}
@@ -227,7 +216,7 @@ export default function PublicLandingPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">Saiha Vêng (Locality) *</label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Saiha Veng (Locality) *</label>
                   <select
                     value={bookingVeng}
                     onChange={(e) => setBookingVeng(e.target.value)}
@@ -270,16 +259,16 @@ export default function PublicLandingPage() {
 
               <button
                 type="submit"
-                className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 font-bold text-xs text-white transition shadow-lg shadow-blue-600/30 cursor-pointer"
+                disabled={isSubmitting}
+                className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 font-bold text-xs text-white transition shadow-lg shadow-blue-600/30 cursor-pointer disabled:opacity-60"
               >
-                Submit Booking Request
+                {isSubmitting ? "Submitting..." : "Submit Booking Request"}
               </button>
             </form>
           )}
         </section>
       </main>
 
-      {/* Footer */}
       <footer className="border-t border-slate-800/80 py-6 text-center text-xs text-slate-500 space-y-1">
         <p>FNF Saiha Optical Fiber Internet Service &bull; Central NOC Office, Saiha, Mizoram</p>
         <p className="text-[11px] text-slate-600">Helpline: 9862001122 &bull; Support: 9862001123</p>

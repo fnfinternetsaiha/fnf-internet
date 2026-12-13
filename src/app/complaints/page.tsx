@@ -1,17 +1,14 @@
-﻿"use client";
+"use client";
 
 import * as React from "react";
 import {
   AlertTriangle,
   Wrench,
   CheckCircle2,
-  Clock,
   Phone,
   MapPin,
   Plus,
   Search,
-  WifiOff,
-  UserCheck,
 } from "lucide-react";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,65 +16,28 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
-import { SAIHA_VENGS } from "@/lib/constants/vêng";
+import { SAIHA_VENGS } from "@/lib/constants/veng";
 import { formatDateTime } from "@/lib/utils/format";
-import { generateTicketId } from "@/lib/utils/id-generator";
 import { ComplaintTicket } from "@/types";
-
-const INITIAL_TICKETS: ComplaintTicket[] = [
-  {
-    id: "FNF-TICK-1021",
-    customer_id: "003FNF001",
-    customer_name: "Lalmuanpuia",
-    customer_phone: "9862551234",
-    veng: "College Veng",
-    issue_type: "los_red_light",
-    description: "ONU red light blinking since 8:00 AM after heavy rain",
-    status: "in_progress",
-    assigned_to: "Tech Beiratha",
-    created_at: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
-  },
-  {
-    id: "FNF-TICK-1020",
-    customer_id: "003FNF002",
-    customer_name: "K. Beiratha",
-    customer_phone: "9436159870",
-    veng: "New Saiha West",
-    issue_type: "fiber_cut",
-    description: "Main drop fiber snapped near transformer pole",
-    status: "open",
-    created_at: new Date(Date.now() - 1000 * 60 * 90).toISOString(),
-  },
-  {
-    id: "FNF-TICK-1019",
-    customer_id: "003FNF003",
-    customer_name: "C. Zakhei",
-    customer_phone: "8974523101",
-    veng: "Meisatla",
-    issue_type: "router_issue",
-    description: "ONU adaptor dead, needs replacement",
-    status: "resolved",
-    assigned_to: "Tech Muanpuia",
-    resolution_note: "Replaced 12V 1.5A adaptor, ONU internet restored.",
-    created_at: new Date(Date.now() - 1000 * 60 * 300).toISOString(),
-    resolved_at: new Date(Date.now() - 1000 * 60 * 120).toISOString(),
-  },
-];
-
-const TECHNICIANS = ["Tech Beiratha", "Tech Muanpuia", "Tech V.L. Hruaia", "Tech K. Chozah"];
+import {
+  fetchComplaints,
+  createComplaintTicket,
+  assignComplaintTechnician,
+  resolveComplaintTicket,
+} from "@/lib/services/data-store";
+import { fetchStaffList } from "@/lib/services/staff-auth";
 
 export default function ComplaintsPage() {
-  const [tickets, setTickets] = React.useState<ComplaintTicket[]>(INITIAL_TICKETS);
+  const [tickets, setTickets] = React.useState<ComplaintTicket[]>([]);
+  const [technicians, setTechnicians] = React.useState<string[]>(["Field Technician"]);
   const [search, setSearch] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState("all");
   const [vengFilter, setVengFilter] = React.useState("all");
 
-  // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = React.useState(false);
   const [resolvingTicket, setResolvingTicket] = React.useState<ComplaintTicket | null>(null);
   const [resolutionNote, setResolutionNote] = React.useState("");
 
-  // New Ticket Form state
   const [custName, setCustName] = React.useState("");
   const [custId, setCustId] = React.useState("");
   const [custPhone, setCustPhone] = React.useState("");
@@ -85,54 +45,44 @@ export default function ComplaintsPage() {
   const [issueType, setIssueType] = React.useState<ComplaintTicket["issue_type"]>("los_red_light");
   const [desc, setDesc] = React.useState("");
 
-  const handleAssignTech = (ticketId: string, techName: string) => {
-    setTickets((prev) =>
-      prev.map((t) =>
-        t.id === ticketId
-          ? { ...t, assigned_to: techName, status: "in_progress" }
-          : t
-      )
-    );
+  const loadData = React.useCallback(async () => {
+    const [ticketList, staffList] = await Promise.all([fetchComplaints(), fetchStaffList()]);
+    setTickets(ticketList);
+    const techNames = staffList
+      .filter((s) => s.is_active && (s.role === "technician" || s.role === "desk_manager" || s.permissions?.can_track_complaints))
+      .map((s) => s.name);
+    if (techNames.length > 0) setTechnicians(techNames);
+  }, []);
+
+  React.useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handleAssignTech = async (ticketId: string, techName: string) => {
+    const updated = await assignComplaintTechnician(ticketId, techName);
+    setTickets(updated);
   };
 
-  const handleResolve = (e: React.FormEvent) => {
+  const handleResolve = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resolvingTicket) return;
-
-    setTickets((prev) =>
-      prev.map((t) =>
-        t.id === resolvingTicket.id
-          ? {
-              ...t,
-              status: "resolved",
-              resolution_note: resolutionNote,
-              resolved_at: new Date().toISOString(),
-            }
-          : t
-      )
-    );
-
+    const updated = await resolveComplaintTicket(resolvingTicket.id, resolutionNote);
+    setTickets(updated);
     setResolvingTicket(null);
     setResolutionNote("");
   };
 
-  const handleCreateTicket = (e: React.FormEvent) => {
+  const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault();
-    const newId = generateTicketId(1021 + tickets.length);
-
-    const newTicket: ComplaintTicket = {
-      id: newId,
-      customer_id: custId.trim() || "003FNF001",
+    const updated = await createComplaintTicket({
+      customer_id: custId,
       customer_name: custName,
       customer_phone: custPhone,
       veng,
       issue_type: issueType,
       description: desc,
-      status: "open",
-      created_at: new Date().toISOString(),
-    };
-
-    setTickets([newTicket, ...tickets]);
+    });
+    setTickets(updated);
     setCustName("");
     setCustId("");
     setCustPhone("");
@@ -145,11 +95,12 @@ export default function ComplaintsPage() {
   const resolvedCount = tickets.filter((t) => t.status === "resolved").length;
 
   const filtered = tickets.filter((t) => {
+    const q = search.toLowerCase();
     const matchSearch =
-      t.customer_name.toLowerCase().includes(search.toLowerCase()) ||
+      t.customer_name.toLowerCase().includes(q) ||
       t.customer_phone.includes(search) ||
-      t.id.toLowerCase().includes(search.toLowerCase()) ||
-      t.description.toLowerCase().includes(search.toLowerCase());
+      t.id.toLowerCase().includes(q) ||
+      t.description.toLowerCase().includes(q);
 
     const matchStatus = statusFilter === "all" || t.status === statusFilter;
     const matchVeng = vengFilter === "all" || t.veng === vengFilter;
@@ -172,9 +123,8 @@ export default function ComplaintsPage() {
   };
 
   return (
-    <DashboardShell>
+    <DashboardShell requiredPermission="can_track_complaints">
       <div className="space-y-6">
-        {/* Header */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white">
@@ -189,13 +139,10 @@ export default function ComplaintsPage() {
           </Button>
         </div>
 
-        {/* Ticket Status KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-xs font-semibold text-gray-500 uppercase">
-                Open Tickets
-              </CardTitle>
+              <CardTitle className="text-xs font-semibold text-gray-500 uppercase">Open Tickets</CardTitle>
               <AlertTriangle className="h-4 w-4 text-red-500" />
             </CardHeader>
             <CardContent>
@@ -206,9 +153,7 @@ export default function ComplaintsPage() {
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-xs font-semibold text-gray-500 uppercase">
-                In Progress (Dispatched)
-              </CardTitle>
+              <CardTitle className="text-xs font-semibold text-gray-500 uppercase">In Progress (Dispatched)</CardTitle>
               <Wrench className="h-4 w-4 text-amber-500" />
             </CardHeader>
             <CardContent>
@@ -219,9 +164,7 @@ export default function ComplaintsPage() {
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-xs font-semibold text-gray-500 uppercase">
-                Resolved Today
-              </CardTitle>
+              <CardTitle className="text-xs font-semibold text-gray-500 uppercase">Resolved</CardTitle>
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
             </CardHeader>
             <CardContent>
@@ -231,7 +174,6 @@ export default function ComplaintsPage() {
           </Card>
         </div>
 
-        {/* Filter Bar */}
         <Card>
           <CardContent className="p-4 flex flex-col md:flex-row gap-3 items-center justify-between">
             <div className="relative w-full md:w-80">
@@ -251,7 +193,7 @@ export default function ComplaintsPage() {
                 onChange={(e) => setVengFilter(e.target.value)}
                 className="px-3 py-2 text-sm rounded-lg border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-gray-800 dark:text-zinc-200"
               >
-                <option value="all">All Vêngs (Saiha)</option>
+                <option value="all">All Vengs (Saiha)</option>
                 {SAIHA_VENGS.map((v) => (
                   <option key={v} value={v}>
                     {v}
@@ -273,7 +215,6 @@ export default function ComplaintsPage() {
           </CardContent>
         </Card>
 
-        {/* Tickets Grid / Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map((item) => {
             const issueBadge = getIssueLabel(item.issue_type);
@@ -323,7 +264,6 @@ export default function ComplaintsPage() {
                     </div>
                   )}
 
-                  {/* Technician Assignment and Action Bar */}
                   <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 flex flex-col gap-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-gray-400">Assigned Tech:</span>
@@ -333,7 +273,7 @@ export default function ComplaintsPage() {
                         className="text-xs px-2 py-1 rounded border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200"
                       >
                         <option value="">-- Assign Tech --</option>
-                        {TECHNICIANS.map((tech) => (
+                        {technicians.map((tech) => (
                           <option key={tech} value={tech}>
                             {tech}
                           </option>
@@ -372,7 +312,6 @@ export default function ComplaintsPage() {
           </div>
         )}
 
-        {/* Mark Resolved Modal */}
         <Modal
           isOpen={!!resolvingTicket}
           onClose={() => setResolvingTicket(null)}
@@ -400,7 +339,6 @@ export default function ComplaintsPage() {
           </form>
         </Modal>
 
-        {/* Report New Fault Modal */}
         <Modal
           isOpen={isAddModalOpen}
           onClose={() => setIsAddModalOpen(false)}
@@ -429,7 +367,7 @@ export default function ComplaintsPage() {
             />
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-gray-600 dark:text-zinc-400 mb-1.5">
-                Saiha Vêng (Locality)
+                Saiha Veng (Locality)
               </label>
               <select
                 value={veng}

@@ -1,31 +1,24 @@
-﻿"use client";
+"use client";
 
 import * as React from "react";
 import {
-  Users,
   UserPlus,
   KeyRound,
   Trash2,
-  ShieldCheck,
-  Lock,
   Check,
-  AlertCircle,
-  Phone,
-  Shield,
   Sliders,
 } from "lucide-react";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
 import {
-  getStoredStaff,
+  fetchStaffList,
   getLoggedInStaff,
   updateStaffPassword,
   updateStaffPermissions,
-  addStaffAccount,
+  createStaffAccount,
   deleteStaffAccount,
   StaffAccount,
   StaffPermissions,
@@ -37,106 +30,112 @@ export default function StaffPage() {
   const [staffList, setStaffList] = React.useState<StaffAccount[]>([]);
   const [currentUser, setCurrentUser] = React.useState<StaffAccount | null>(null);
 
-  // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = React.useState(false);
   const [passwordModalStaff, setPasswordModalStaff] = React.useState<StaffAccount | null>(null);
   const [newPassword, setNewPassword] = React.useState("");
   const [passwordNotice, setPasswordNotice] = React.useState(false);
 
-  // Edit Permissions Modal
   const [permsModalStaff, setPermsModalStaff] = React.useState<StaffAccount | null>(null);
-  const [editablePerms, setEditablePerms] = React.useState<StaffPermissions>({
-    can_manage_customers: true,
-    can_approve_payments: true,
-    can_track_complaints: true,
-    can_view_finance: false,
-    can_manage_recharge: true,
-    can_manage_staff: false,
-  });
+  const [editablePerms, setEditablePerms] = React.useState<StaffPermissions>(
+    DEFAULT_ROLE_PERMISSIONS.desk_manager
+  );
 
-  // Add Form state
   const [name, setName] = React.useState("");
   const [username, setUsername] = React.useState("");
   const [phone, setPhone] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [role, setRole] = React.useState<UserRole>("desk_manager");
-  const [newPerms, setNewPerms] = React.useState<StaffPermissions>(DEFAULT_ROLE_PERMISSIONS.desk_manager);
+  const [newPerms, setNewPerms] = React.useState<StaffPermissions>(
+    DEFAULT_ROLE_PERMISSIONS.desk_manager
+  );
+  const [addError, setAddError] = React.useState("");
+  const [isSaving, setIsSaving] = React.useState(false);
 
-  const refreshStaff = () => {
-    setStaffList(getStoredStaff());
+  const loadData = React.useCallback(async () => {
+    const list = await fetchStaffList();
+    setStaffList(list);
     setCurrentUser(getLoggedInStaff());
-  };
-
-  React.useEffect(() => {
-    refreshStaff();
   }, []);
 
-  // When role changes in add modal, auto-populate recommended permissions
+  React.useEffect(() => {
+    loadData();
+  }, [loadData]);
+
   const handleRoleChange = (selectedRole: UserRole) => {
     setRole(selectedRole);
     setNewPerms(DEFAULT_ROLE_PERMISSIONS[selectedRole] || DEFAULT_ROLE_PERMISSIONS.desk_manager);
   };
 
-  // Handle Add New Staff
-  const handleAddStaff = (e: React.FormEvent) => {
+  const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !username || !password) return;
+    if (!name.trim() || !username.trim() || !password.trim() || isSaving) return;
+    setAddError("");
+    setIsSaving(true);
+    try {
+      const res = await createStaffAccount({
+        name,
+        username,
+        phone,
+        password,
+        role,
+        permissions: newPerms,
+      });
 
-    addStaffAccount({
-      name,
-      username: username.toLowerCase().trim(),
-      phone: phone.trim() || "N/A",
-      password: password.trim(),
-      role,
-      permissions: newPerms,
-      is_active: true,
-    });
+      if (!res.success) {
+        setAddError(res.error || "Staff account siam a hlawhchham.");
+        return;
+      }
 
-    setName("");
-    setUsername("");
-    setPhone("");
-    setPassword("");
-    setIsAddModalOpen(false);
-    refreshStaff();
-  };
-
-  // Handle Delete Staff
-  const handleDeleteStaff = (staff: StaffAccount) => {
-    if (confirm(`I chiang maw? Staff "${staff.name}" (${staff.username}) hi delete i duh em?`)) {
-      deleteStaffAccount(staff.id);
-      refreshStaff();
+      setName("");
+      setUsername("");
+      setPhone("");
+      setPassword("");
+      setIsAddModalOpen(false);
+      await loadData();
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  // Handle Password Change
-  const handleChangePassword = (e: React.FormEvent) => {
+  const handleDeleteStaff = async (staff: StaffAccount) => {
+    if (!confirm(`I chiang maw? Staff "${staff.name}" (${staff.username}) hi delete i duh em?`)) {
+      return;
+    }
+    const res = await deleteStaffAccount(staff.id);
+    if (!res.success) {
+      alert(res.error || "Staff delete theih a ni lo.");
+      return;
+    }
+    await loadData();
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!passwordModalStaff || !newPassword.trim()) return;
 
-    updateStaffPassword(passwordModalStaff.id, newPassword.trim());
+    await updateStaffPassword(passwordModalStaff.id, newPassword.trim());
     setPasswordNotice(true);
-    setTimeout(() => {
+    setTimeout(async () => {
       setPasswordNotice(false);
       setPasswordModalStaff(null);
       setNewPassword("");
-      refreshStaff();
+      await loadData();
     }, 1200);
   };
 
-  // Handle Permissions Update
-  const handleSavePermissions = (e: React.FormEvent) => {
+  const handleSavePermissions = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!permsModalStaff) return;
-
-    updateStaffPermissions(permsModalStaff.id, editablePerms);
+    await updateStaffPermissions(permsModalStaff.id, editablePerms);
     setPermsModalStaff(null);
-    refreshStaff();
+    await loadData();
   };
 
-  const isSuperAdmin = currentUser?.role === "super_admin" || currentUser?.permissions?.can_manage_staff;
+  const isSuperAdmin =
+    currentUser?.role === "super_admin" || Boolean(currentUser?.permissions?.can_manage_staff);
 
   return (
-    <DashboardShell>
+    <DashboardShell requiredPermission="can_manage_staff">
       <div className="space-y-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -144,17 +143,22 @@ export default function StaffPage() {
               Staff &amp; Role Permissions
             </h1>
             <p className="text-sm text-gray-500">
-              Manage NOC staff members, assign custom granular permissions (Finance, Complaints, Approvals, Customers).
+              Manage NOC staff accounts, roles, and fine-grained permissions.
             </p>
           </div>
           {isSuperAdmin && (
-            <Button onClick={() => setIsAddModalOpen(true)} className="gap-2 shadow-sm bg-blue-600 hover:bg-blue-700">
+            <Button
+              onClick={() => {
+                setAddError("");
+                setIsAddModalOpen(true);
+              }}
+              className="gap-2 shadow-sm bg-blue-600 hover:bg-blue-700"
+            >
               <UserPlus className="h-4 w-4" /> Add New Staff
             </Button>
           )}
         </div>
 
-        {/* Staff Table */}
         <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-sm">
           <table className="w-full text-left text-sm">
             <thead className="bg-gray-50 dark:bg-zinc-900 text-xs uppercase font-semibold text-gray-500 border-b border-gray-200 dark:border-zinc-800">
@@ -171,7 +175,7 @@ export default function StaffPage() {
               {staffList.map((staff) => (
                 <tr key={staff.id} className="hover:bg-gray-50/50 dark:hover:bg-zinc-900/50">
                   <td className="px-5 py-4">
-                    <span className="font-mono text-xs font-bold text-blue-600 block">{staff.id}</span>
+                    <span className="font-mono text-xs font-bold text-blue-500 block">{staff.id}</span>
                     <span className="font-semibold text-gray-900 dark:text-white">{staff.name}</span>
                     {currentUser?.id === staff.id && (
                       <span className="text-[10px] text-blue-500 font-bold block">(You)</span>
@@ -182,7 +186,15 @@ export default function StaffPage() {
                     <span className="text-[11px] text-gray-500">{staff.phone}</span>
                   </td>
                   <td className="px-5 py-4">
-                    <Badge variant={staff.role === "super_admin" ? "danger" : staff.role === "desk_manager" ? "primary" : "neutral"}>
+                    <Badge
+                      variant={
+                        staff.role === "super_admin"
+                          ? "danger"
+                          : staff.role === "desk_manager"
+                          ? "info"
+                          : "default"
+                      }
+                    >
                       {staff.role.replace("_", " ").toUpperCase()}
                     </Badge>
                   </td>
@@ -222,23 +234,23 @@ export default function StaffPage() {
                   </td>
                   <td className="px-5 py-4 text-right">
                     <div className="flex items-center justify-end gap-1.5">
-                      {/* Edit Permissions Button */}
                       {isSuperAdmin && (
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={() => {
                             setPermsModalStaff(staff);
-                            setEditablePerms(staff.permissions || DEFAULT_ROLE_PERMISSIONS.desk_manager);
+                            setEditablePerms(
+                              staff.permissions || DEFAULT_ROLE_PERMISSIONS.desk_manager
+                            );
                           }}
-                          className="text-xs h-8 border-indigo-400 text-indigo-600 hover:bg-indigo-50 dark:border-indigo-800 dark:text-indigo-400 gap-1"
+                          className="text-xs h-8 border-indigo-400 text-indigo-500 hover:bg-indigo-950/30 gap-1"
                           title="Custom Permissions"
                         >
                           <Sliders className="h-3 w-3" /> Permissions
                         </Button>
                       )}
 
-                      {/* Change Password Button */}
                       {(isSuperAdmin || currentUser?.id === staff.id) && (
                         <Button
                           size="sm"
@@ -248,19 +260,18 @@ export default function StaffPage() {
                             setNewPassword("");
                             setPasswordNotice(false);
                           }}
-                          className="text-xs h-8 border-amber-300 text-amber-700 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-400 gap-1"
+                          className="text-xs h-8 border-amber-300 text-amber-500 hover:bg-amber-950/30 gap-1"
                         >
                           <KeyRound className="h-3 w-3" /> Password
                         </Button>
                       )}
 
-                      {/* Delete Staff Button */}
                       {isSuperAdmin && currentUser?.id !== staff.id && (
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={() => handleDeleteStaff(staff)}
-                          className="text-xs h-8 text-red-600 border-red-300 hover:bg-red-50 dark:border-red-900 dark:text-red-400 gap-1"
+                          className="text-xs h-8 text-red-500 border-red-300 hover:bg-red-950/30 gap-1"
                           title="Delete staff"
                         >
                           <Trash2 className="h-3 w-3" />
@@ -272,13 +283,15 @@ export default function StaffPage() {
               ))}
             </tbody>
           </table>
+          {staffList.length === 0 && (
+            <div className="text-center py-10 text-sm text-gray-500">Staff an la awm lo.</div>
+          )}
         </div>
 
-        {/* 1. CREATE STAFF MODAL WITH PERMISSION CHECKBOXES */}
         <Modal
           isOpen={isAddModalOpen}
           onClose={() => setIsAddModalOpen(false)}
-          title="Create New Staff Account &amp; Assign Permissions"
+          title="Create New Staff Account"
           className="max-w-lg"
         >
           <form onSubmit={handleAddStaff} className="space-y-4">
@@ -307,6 +320,7 @@ export default function StaffPage() {
             <Input
               label="Initial Password"
               placeholder="e.g. strongpassword123"
+              type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -328,7 +342,6 @@ export default function StaffPage() {
               </select>
             </div>
 
-            {/* Granular Permission Checkboxes */}
             <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-300">
                 Custom Permission Checkboxes:
@@ -381,8 +394,8 @@ export default function StaffPage() {
                     className="h-4 w-4 rounded text-blue-600"
                   />
                   <div>
-                    <span className="font-semibold text-gray-900 dark:text-white block">Manage Customers &amp; Ledger</span>
-                    <span className="text-[11px] text-gray-500">Can register subscribers, bulk import Excel, and reset customer passwords</span>
+                    <span className="font-semibold text-gray-900 dark:text-white block">Manage Customers &amp; Bookings</span>
+                    <span className="text-[11px] text-gray-500">Can register subscribers, onboard bookings, and reset passwords</span>
                   </div>
                 </label>
 
@@ -401,28 +414,25 @@ export default function StaffPage() {
               </div>
             </div>
 
+            {addError && <p className="text-xs text-red-400 font-semibold">{addError}</p>}
+
             <div className="flex justify-end gap-3 pt-3 border-t border-gray-100 dark:border-zinc-800">
               <Button type="button" variant="outline" onClick={() => setIsAddModalOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" className="bg-blue-600 hover:bg-blue-700">
-                Create Staff Account
+              <Button type="submit" disabled={isSaving} variant="primary" className="bg-blue-600 hover:bg-blue-700">
+                {isSaving ? "Creating..." : "Create Staff Account"}
               </Button>
             </div>
           </form>
         </Modal>
 
-        {/* 2. EDIT PERMISSIONS MODAL */}
         <Modal
           isOpen={!!permsModalStaff}
           onClose={() => setPermsModalStaff(null)}
           title={`Edit Permissions: ${permsModalStaff?.name} (${permsModalStaff?.username})`}
         >
           <form onSubmit={handleSavePermissions} className="space-y-4">
-            <p className="text-xs text-gray-500">
-              Toggle specific access checkboxes for this staff member.
-            </p>
-
             <div className="space-y-2.5 bg-slate-50 dark:bg-zinc-900/60 p-4 rounded-xl border border-gray-200 dark:border-zinc-800 text-xs">
               <label className="flex items-center gap-2.5 cursor-pointer">
                 <input
@@ -431,7 +441,7 @@ export default function StaffPage() {
                   onChange={(e) => setEditablePerms({ ...editablePerms, can_view_finance: e.target.checked })}
                   className="h-4 w-4 rounded text-blue-600"
                 />
-                <span className="font-semibold text-gray-900 dark:text-white">View Finance &amp; Cashbook (Sum dinhmun &amp; Drive Backup)</span>
+                <span className="font-semibold text-gray-900 dark:text-white">View Finance &amp; Cashbook</span>
               </label>
 
               <label className="flex items-center gap-2.5 cursor-pointer">
@@ -441,7 +451,7 @@ export default function StaffPage() {
                   onChange={(e) => setEditablePerms({ ...editablePerms, can_track_complaints: e.target.checked })}
                   className="h-4 w-4 rounded text-blue-600"
                 />
-                <span className="font-semibold text-gray-900 dark:text-white">Track Complaints &amp; LOS (Fiber repair tickets)</span>
+                <span className="font-semibold text-gray-900 dark:text-white">Track Complaints &amp; LOS</span>
               </label>
 
               <label className="flex items-center gap-2.5 cursor-pointer">
@@ -461,7 +471,7 @@ export default function StaffPage() {
                   onChange={(e) => setEditablePerms({ ...editablePerms, can_manage_customers: e.target.checked })}
                   className="h-4 w-4 rounded text-blue-600"
                 />
-                <span className="font-semibold text-gray-900 dark:text-white">Manage Customers &amp; Ledger (Excel Import)</span>
+                <span className="font-semibold text-gray-900 dark:text-white">Manage Customers &amp; Bookings</span>
               </label>
 
               <label className="flex items-center gap-2.5 cursor-pointer">
@@ -486,7 +496,6 @@ export default function StaffPage() {
           </form>
         </Modal>
 
-        {/* 3. CHANGE PASSWORD MODAL */}
         <Modal
           isOpen={!!passwordModalStaff}
           onClose={() => setPasswordModalStaff(null)}
@@ -496,6 +505,7 @@ export default function StaffPage() {
             <Input
               label="New Password"
               placeholder="e.g. newpassword2026"
+              type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               required

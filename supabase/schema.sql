@@ -116,3 +116,57 @@ INSERT INTO public.customers (id, name, phone, veng, address_detail, plan_id, mo
 ('003FNF003', 'C. Zakhei', '8974523101', 'Meisatla', 'Near Presbyterian Church', 'fnf-30', 499, '48:57:02:AA:11:03', 'expired', '2026-11-18'),
 ('003FNF004', 'David Hlychho', '9862309112', 'Siahatla I', 'Section B, H/No 45', 'fnf-100', 999, '48:57:02:AA:11:04', 'active', '2026-12-28')
 ON CONFLICT (id) DO NOTHING;
+
+-- ============================================================================
+-- 8. FTTH GIS OPTICAL NETWORK NODES TABLE (OLT, JC, FAT, FDB, ONU)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.gis_nodes (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    node_type TEXT NOT NULL CHECK (node_type IN ('olt', 'jc', 'fat', 'fdb', 'customer_onu')),
+    veng TEXT NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    lng DOUBLE PRECISION NOT NULL,
+    optical_power_dbm DOUBLE PRECISION,
+    splitter_ratio TEXT,
+    total_ports INTEGER,
+    used_ports INTEGER,
+    customer_id TEXT REFERENCES public.customers(id) ON DELETE SET NULL,
+    pole_code TEXT,
+    status TEXT NOT NULL CHECK (status IN ('online', 'warning', 'los', 'maintenance')) DEFAULT 'online',
+    notes TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- ============================================================================
+-- 9. FTTH GIS OPTICAL CABLES / ROUTES TABLE (24C, 12C, 6C, DROP)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.gis_cables (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    cable_type TEXT NOT NULL CHECK (cable_type IN ('backbone_24c', 'backbone_12c', 'distribution_6c', 'drop_2c', 'drop_1c')),
+    core_count INTEGER NOT NULL,
+    from_node_id TEXT NOT NULL REFERENCES public.gis_nodes(id) ON DELETE CASCADE,
+    to_node_id TEXT NOT NULL REFERENCES public.gis_nodes(id) ON DELETE CASCADE,
+    coordinates JSONB NOT NULL DEFAULT '[]'::jsonb,
+    length_meters NUMERIC,
+    status TEXT NOT NULL CHECK (status IN ('healthy', 'fiber_cut', 'maintenance')) DEFAULT 'healthy',
+    notes TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- INITIAL SIAHA FTTH GIS SEED DATA
+INSERT INTO public.gis_nodes (id, name, node_type, veng, lat, lng, optical_power_dbm, splitter_ratio, total_ports, used_ports, pole_code, status, notes) VALUES
+('OLT-01', 'FNF Main NOC / OLT Hub', 'olt', 'Bazar Veng', 22.48996, 92.98121, 4.5, 'PON-8P', 8, 5, 'NOC-RACK-01', 'online', 'Central 8-Port GPON OLT Main Server'),
+('JC-01', 'Bazar Junction Pole JC-01', 'jc', 'New Saiha West', 22.49140, 92.97980, 1.2, '24C Splice', 24, 12, 'P-BW-01', 'online', '24-Core Main Backbone Joint Closure'),
+('FDB-01', 'College Road Coupler 20/80', 'fdb', 'College Veng', 22.49310, 92.97810, -2.4, '20/80', 2, 2, 'P-CV-04', 'online', '20% tap to College Veng, 80% pass-through'),
+('FAT-01', 'College Gate FAT-01 (1:8)', 'fat', 'College Veng', 22.49460, 92.97690, -16.8, '1:8', 8, 5, 'P-CV-11', 'online', 'Govt College Gate Pole Splitter'),
+('FAT-02', 'Meisatla Church FAT-02 (1:16)', 'fat', 'Meisatla', 22.48780, 92.98340, -18.5, '1:16', 16, 9, 'P-MS-03', 'online', 'Near Presbyterian Church')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.gis_cables (id, name, cable_type, core_count, from_node_id, to_node_id, coordinates, length_meters, status, notes) VALUES
+('CBL-001', 'NOC to Bazar JC (24C Backbone)', 'backbone_24c', 24, 'OLT-01', 'JC-01', '[[22.48996, 92.98121], [22.49070, 92.98050], [22.49140, 92.97980]]'::jsonb, 220, 'healthy', 'Main 24 Core ADSS Aerial'),
+('CBL-002', 'Bazar JC to College FDB (12C)', 'backbone_12c', 12, 'JC-01', 'FDB-01', '[[22.49140, 92.97980], [22.49225, 92.97895], [22.49310, 92.97810]]'::jsonb, 260, 'healthy', '12 Core Distribution'),
+('CBL-003', 'College FDB to FAT-01 (6C)', 'distribution_6c', 6, 'FDB-01', 'FAT-01', '[[22.49310, 92.97810], [22.49390, 92.97750], [22.49460, 92.97690]]'::jsonb, 210, 'healthy', '6 Core to College Gate'),
+('CBL-004', 'NOC to Meisatla FAT-02 (12C)', 'backbone_12c', 12, 'OLT-01', 'FAT-02', '[[22.48996, 92.98121], [22.48890, 92.98230], [22.48780, 92.98340]]'::jsonb, 330, 'healthy', '12 Core South Route')
+ON CONFLICT (id) DO NOTHING;

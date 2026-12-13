@@ -1,22 +1,17 @@
-﻿import { StaffUser, UserRole } from "@/types";
+import { StaffPermissions, StaffUser, UserRole } from "@/types";
+import { getSupabaseClient } from "@/lib/supabase/client";
+import { generateStaffId } from "@/lib/utils/id-generator";
 
-export interface StaffPermissions {
-  can_manage_customers: boolean;
-  can_approve_payments: boolean;
-  can_track_complaints: boolean;
-  can_view_finance: boolean;
-  can_manage_recharge: boolean;
-  can_manage_staff: boolean;
-}
+export type { StaffPermissions };
+export type StaffAccount = StaffUser;
 
-export interface StaffAccount extends StaffUser {
-  username: string;
+interface LocalStaffCredential {
+  id: string;
   password: string;
-  permissions: StaffPermissions;
 }
 
 interface StaffSession {
-  user: StaffAccount;
+  user: StaffUser;
   lastActive: number;
 }
 
@@ -57,13 +52,12 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, StaffPermissions> = {
   },
 };
 
-const DEFAULT_STAFF: StaffAccount[] = [
+const DEFAULT_STAFF: StaffUser[] = [
   {
     id: "STF-001",
     name: "Super Administrator",
     username: "admin",
     phone: "9862001122",
-    password: "admin123",
     role: "super_admin",
     is_active: true,
     permissions: ALL_PERMISSIONS,
@@ -74,7 +68,6 @@ const DEFAULT_STAFF: StaffAccount[] = [
     name: "Desk Manager",
     username: "manager",
     phone: "9862001123",
-    password: "manager123",
     role: "desk_manager",
     is_active: true,
     permissions: DEFAULT_ROLE_PERMISSIONS.desk_manager,
@@ -85,7 +78,6 @@ const DEFAULT_STAFF: StaffAccount[] = [
     name: "Field Technician",
     username: "tech",
     phone: "9862001124",
-    password: "tech123",
     role: "technician",
     is_active: true,
     permissions: DEFAULT_ROLE_PERMISSIONS.technician,
@@ -93,20 +85,26 @@ const DEFAULT_STAFF: StaffAccount[] = [
   },
 ];
 
-const STAFF_KEY = "fnf_saiha_staff_accounts_v5";
-// SESSION STORAGE KEY: Auto-wiped immediately when browser tab is closed!
-const SESSION_KEY = "fnf_saiha_session_tab_v5";
+const DEFAULT_LOCAL_CREDS: LocalStaffCredential[] = [
+  { id: "STF-001", password: "admin123" },
+  { id: "STF-002", password: "manager123" },
+  { id: "STF-003", password: "tech123" },
+];
 
-export function getStoredStaff(): StaffAccount[] {
+const STAFF_KEY = "fnf_saiha_staff_v6";
+const STAFF_CREDS_KEY = "fnf_saiha_staff_creds_v6";
+const SESSION_KEY = "fnf_saiha_session_tab_v6";
+
+function getLocalStaff(): StaffUser[] {
   if (typeof window === "undefined") return DEFAULT_STAFF;
-  const data = localStorage.getItem(STAFF_KEY);
-  if (!data) {
+  const raw = localStorage.getItem(STAFF_KEY);
+  if (!raw) {
     localStorage.setItem(STAFF_KEY, JSON.stringify(DEFAULT_STAFF));
     return DEFAULT_STAFF;
   }
   try {
-    const list: StaffAccount[] = JSON.parse(data);
-    return list.map((s) => ({
+    const parsed: StaffUser[] = JSON.parse(raw);
+    return parsed.map((s) => ({
       ...s,
       permissions: s.permissions || DEFAULT_ROLE_PERMISSIONS[s.role] || ALL_PERMISSIONS,
     }));
@@ -115,78 +113,49 @@ export function getStoredStaff(): StaffAccount[] {
   }
 }
 
-export function saveStoredStaff(list: StaffAccount[]): void {
+function saveLocalStaff(list: StaffUser[]): void {
   if (typeof window !== "undefined") {
     localStorage.setItem(STAFF_KEY, JSON.stringify(list));
   }
 }
 
-export function authenticateAdmin(usernameOrPhone: string, pass: string): { success: boolean; user?: StaffAccount; error?: string } {
-  const staff = getStoredStaff();
-  const cleanInput = usernameOrPhone.trim().toLowerCase();
-  const cleanPass = pass.trim();
-
-  const user = staff.find(
-    (s) =>
-      (s.username.toLowerCase() === cleanInput || s.phone === cleanInput) &&
-      s.password === cleanPass &&
-      s.is_active
-  );
-
-  if (!user) {
-    return { success: false, error: "Username emaw password a dik lo." };
+function getLocalCreds(): LocalStaffCredential[] {
+  if (typeof window === "undefined") return DEFAULT_LOCAL_CREDS;
+  const raw = localStorage.getItem(STAFF_CREDS_KEY);
+  if (!raw) {
+    localStorage.setItem(STAFF_CREDS_KEY, JSON.stringify(DEFAULT_LOCAL_CREDS));
+    return DEFAULT_LOCAL_CREDS;
   }
-
-  if (user.role !== "super_admin") {
-    return { success: false, error: "Access Denied: Super Admin account chauh luh theihna a ni." };
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return DEFAULT_LOCAL_CREDS;
   }
-
-  setLoggedInStaff(user);
-  return { success: true, user };
 }
 
-export function authenticateStaff(usernameOrPhone: string, pass: string): { success: boolean; user?: StaffAccount; error?: string } {
-  const staff = getStoredStaff();
-  const cleanInput = usernameOrPhone.trim().toLowerCase();
-  const cleanPass = pass.trim();
-
-  const user = staff.find(
-    (s) =>
-      (s.username.toLowerCase() === cleanInput || s.phone === cleanInput) &&
-      s.password === cleanPass &&
-      s.is_active
-  );
-
-  if (!user) {
-    return { success: false, error: "Staff username emaw password a dik lo." };
+function saveLocalCreds(creds: LocalStaffCredential[]): void {
+  if (typeof window !== "undefined") {
+    localStorage.setItem(STAFF_CREDS_KEY, JSON.stringify(creds));
   }
-
-  setLoggedInStaff(user);
-  return { success: true, user };
 }
 
-// Session is in sessionStorage: Auto destroyed when tab is closed!
-export function getLoggedInStaff(): StaffAccount | null {
+export function getLoggedInStaff(): StaffUser | null {
   if (typeof window === "undefined") return null;
   const raw = sessionStorage.getItem(SESSION_KEY);
   if (!raw) return null;
-
   try {
     const session: StaffSession = JSON.parse(raw);
-    return session.user;
+    return session.user || null;
   } catch {
     logoutStaff();
     return null;
   }
 }
 
-export function setLoggedInStaff(user: StaffAccount | null): void {
+export function setLoggedInStaff(user: StaffUser | null): void {
   if (typeof window === "undefined") return;
   if (user) {
-    const session: StaffSession = {
-      user,
-      lastActive: Date.now(),
-    };
+    const session: StaffSession = { user, lastActive: Date.now() };
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
   } else {
     logoutStaff();
@@ -196,45 +165,198 @@ export function setLoggedInStaff(user: StaffAccount | null): void {
 export function logoutStaff(): void {
   if (typeof window === "undefined") return;
   sessionStorage.removeItem(SESSION_KEY);
-  localStorage.removeItem("fnf_saiha_logged_in_staff");
-  localStorage.removeItem("fnf_saiha_staff_session_v4");
-  localStorage.removeItem("fnf_saiha_staff_session_v3");
 }
 
-export function updateStaffPassword(staffId: string, newPass: string): boolean {
-  const staff = getStoredStaff();
-  const updated = staff.map((s) => (s.id === staffId ? { ...s, password: newPass.trim() } : s));
-  saveStoredStaff(updated);
-  return true;
+export async function loginStaff(
+  usernameOrPhone: string,
+  password: string
+): Promise<{ success: boolean; user?: StaffUser; error?: string }> {
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    const { data, error } = await supabase.rpc("fnf_staff_login", {
+      p_identifier: usernameOrPhone.trim(),
+      p_password: password.trim(),
+    });
+    if (!error && data) {
+      if (data.success && data.user) {
+        const user = data.user as StaffUser;
+        setLoggedInStaff(user);
+        return { success: true, user };
+      }
+      return { success: false, error: data.error || "Username emaw password a dik lo." };
+    }
+  }
+
+  const list = getLocalStaff();
+  const creds = getLocalCreds();
+  const clean = usernameOrPhone.trim().toLowerCase();
+  const cleanPass = password.trim();
+
+  const user = list.find(
+    (s) =>
+      (s.username.toLowerCase() === clean || s.phone === clean) &&
+      s.is_active
+  );
+  if (!user) return { success: false, error: "Username emaw password a dik lo." };
+
+  const cred = creds.find((c) => c.id === user.id);
+  if (!cred || cred.password !== cleanPass) {
+    return { success: false, error: "Username emaw password a dik lo." };
+  }
+
+  setLoggedInStaff(user);
+  return { success: true, user };
 }
 
-export function updateStaffPermissions(staffId: string, perms: StaffPermissions): boolean {
-  const staff = getStoredStaff();
-  const updated = staff.map((s) => (s.id === staffId ? { ...s, permissions: perms } : s));
-  saveStoredStaff(updated);
-  return true;
+export async function loginAdmin(
+  usernameOrPhone: string,
+  password: string
+): Promise<{ success: boolean; user?: StaffUser; error?: string }> {
+  const res = await loginStaff(usernameOrPhone, password);
+  if (!res.success || !res.user) return res;
+  if (res.user.role !== "super_admin") {
+    logoutStaff();
+    return {
+      success: false,
+      error: "Access Denied: Super Admin account chauh luh theihna a ni.",
+    };
+  }
+  return res;
 }
 
-export function addStaffAccount(newStaff: Omit<StaffAccount, "id" | "created_at">): StaffAccount {
-  const staff = getStoredStaff();
-  const id = `STF-${(staff.length + 1).toString().padStart(3, "0")}`;
-  const account: StaffAccount = {
-    ...newStaff,
+export async function verifySuperAdminPassword(password: string): Promise<boolean> {
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    const { data, error } = await supabase.rpc("fnf_verify_admin_password", {
+      p_password: password.trim(),
+    });
+    if (!error) return Boolean(data);
+  }
+
+  const list = getLocalStaff();
+  const creds = getLocalCreds();
+  const admins = list.filter((s) => s.role === "super_admin" && s.is_active);
+  return admins.some((a) => creds.find((c) => c.id === a.id)?.password === password.trim());
+}
+
+export async function fetchStaffList(): Promise<StaffUser[]> {
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    const { data, error } = await supabase
+      .from("staff_users")
+      .select("*")
+      .order("id", { ascending: true });
+    if (!error && data) {
+      const normalized = (data as StaffUser[]).map((s) => ({
+        ...s,
+        username: s.username || s.id.toLowerCase(),
+        permissions: s.permissions || DEFAULT_ROLE_PERMISSIONS[s.role] || ALL_PERMISSIONS,
+      }));
+      saveLocalStaff(normalized);
+      return normalized;
+    }
+  }
+  return getLocalStaff();
+}
+
+export async function createStaffAccount(input: {
+  name: string;
+  username: string;
+  phone: string;
+  password: string;
+  role: UserRole;
+  permissions: StaffPermissions;
+}): Promise<{ success: boolean; user?: StaffUser; error?: string }> {
+  const existing = await fetchStaffList();
+  const cleanUser = input.username.trim().toLowerCase();
+  if (existing.some((s) => s.username.toLowerCase() === cleanUser)) {
+    return { success: false, error: "Username hi a awm tawh." };
+  }
+
+  const id = generateStaffId(existing.map((s) => s.id));
+  const account: StaffUser = {
     id,
+    name: input.name.trim(),
+    username: cleanUser,
+    phone: input.phone.trim() || `N/A-${id}`,
+    role: input.role,
+    permissions: input.permissions,
+    is_active: true,
     created_at: new Date().toISOString(),
   };
-  saveStoredStaff([account, ...staff]);
-  return account;
+
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    const { error: insertErr } = await supabase.from("staff_users").insert(account);
+    if (insertErr) {
+      return { success: false, error: insertErr.message };
+    }
+    await supabase.rpc("fnf_set_staff_password", {
+      p_staff_id: id,
+      p_new_password: input.password.trim(),
+    });
+  }
+
+  saveLocalStaff([account, ...existing]);
+  const creds = getLocalCreds();
+  saveLocalCreds([...creds, { id, password: input.password.trim() }]);
+
+  return { success: true, user: account };
 }
 
-export function deleteStaffAccount(staffId: string): boolean {
-  const staff = getStoredStaff();
-  const toDelete = staff.find((s) => s.id === staffId);
-  if (toDelete?.role === "super_admin" && staff.filter((s) => s.role === "super_admin").length <= 1) {
-    alert("Super Admin hnuhnung ber hi a delete theih loh!");
-    return false;
+export async function updateStaffPassword(staffId: string, newPass: string): Promise<boolean> {
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    await supabase.rpc("fnf_set_staff_password", {
+      p_staff_id: staffId,
+      p_new_password: newPass.trim(),
+    });
   }
-  const filtered = staff.filter((s) => s.id !== staffId);
-  saveStoredStaff(filtered);
+
+  const creds = getLocalCreds();
+  const exists = creds.some((c) => c.id === staffId);
+  const updated = exists
+    ? creds.map((c) => (c.id === staffId ? { ...c, password: newPass.trim() } : c))
+    : [...creds, { id: staffId, password: newPass.trim() }];
+  saveLocalCreds(updated);
   return true;
+}
+
+export async function updateStaffPermissions(
+  staffId: string,
+  perms: StaffPermissions
+): Promise<boolean> {
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    await supabase.from("staff_users").update({ permissions: perms }).eq("id", staffId);
+  }
+
+  const list = getLocalStaff();
+  const updated = list.map((s) => (s.id === staffId ? { ...s, permissions: perms } : s));
+  saveLocalStaff(updated);
+
+  const current = getLoggedInStaff();
+  if (current && current.id === staffId) {
+    setLoggedInStaff({ ...current, permissions: perms });
+  }
+  return true;
+}
+
+export async function deleteStaffAccount(staffId: string): Promise<{ success: boolean; error?: string }> {
+  const list = await fetchStaffList();
+  const target = list.find((s) => s.id === staffId);
+  const superAdmins = list.filter((s) => s.role === "super_admin");
+  if (target?.role === "super_admin" && superAdmins.length <= 1) {
+    return { success: false, error: "Super Admin hnuhnung ber hi a delete theih loh!" };
+  }
+
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    const { error } = await supabase.from("staff_users").delete().eq("id", staffId);
+    if (error) return { success: false, error: error.message };
+  }
+
+  saveLocalStaff(list.filter((s) => s.id !== staffId));
+  saveLocalCreds(getLocalCreds().filter((c) => c.id !== staffId));
+  return { success: true };
 }
